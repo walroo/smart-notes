@@ -138,10 +138,14 @@ fn read_note(workspace: State<'_, Mutex<Workspace>>, name: String) -> Result<Str
 }
 
 #[tauri::command]
-fn save_note(workspace: State<'_, Mutex<Workspace>>, name: Option<String>, title: String, previous: String, text: String) -> Result<String, String> {
+fn save_note(workspace: State<'_, Mutex<Workspace>>, name: Option<String>, previous: String, text: String) -> Result<String, String> {
     let stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
     let Some(name) = name else {
-        return create_note(&stored.folder, &title, &text);
+        let title: &str = text.lines().next()
+            .and_then(|line: &str| line.strip_prefix("# "))
+            .filter(|title: &&str| filename(title).is_ok())
+            .unwrap_or("Untitled");
+        return create_note(&stored.folder, title, &text);
     };
     let path: PathBuf = stored.note_path(&name)?;
     check_revision(&path, &previous)?;
@@ -150,22 +154,6 @@ fn save_note(workspace: State<'_, Mutex<Workspace>>, name: Option<String>, title
     temporary.as_file().sync_all().map_err(|error: io::Error| error.to_string())?;
     temporary.persist(path).map_err(|error: tempfile::PersistError| error.to_string())?;
     Ok(name)
-}
-
-#[tauri::command]
-fn rename_note(workspace: State<'_, Mutex<Workspace>>, name: String, title: String, previous: String) -> Result<String, String> {
-    let stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
-    let source: PathBuf = stored.note_path(&name)?;
-    check_revision(&source, &previous)?;
-    let new_name: String = filename(&title)?;
-    let target: PathBuf = stored.folder.join(&new_name);
-    if source != target {
-        if fs::symlink_metadata(&target).is_ok() && fs::canonicalize(&source).ok() != fs::canonicalize(&target).ok() {
-            return Err(String::from("A note with that name already exists."));
-        }
-        fs::rename(&source, &target).map_err(|error: io::Error| error.to_string())?;
-    }
-    Ok(new_name)
 }
 
 #[tauri::command]
@@ -195,7 +183,7 @@ fn main() {
             app.manage(Mutex::new(Workspace { folder, settings_file }));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![list_notes, open_folder, read_note, save_note, rename_note, delete_note, calculate])
+        .invoke_handler(tauri::generate_handler![list_notes, open_folder, read_note, save_note, delete_note, calculate])
         .run(tauri::generate_context!())
         .expect("Margin could not start");
 }

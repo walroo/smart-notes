@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#faf9fd">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#11111a">
   <title>Margin</title>
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" type="module"></script>
@@ -15,18 +15,15 @@
     <symbol id="file" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6m-6 4h6"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="folder" viewBox="0 0 24 24"><path d="M3.5 18.5v-13h6l2 2h9v11z"/></symbol>
-    <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5"/></symbol>
-    <symbol id="download" viewBox="0 0 24 24"><path d="M12 4v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
     <symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5"/></symbol>
-    <symbol id="calculator" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7m-7 5h1m5 0h1m-7 4h1m5 0h1"/></symbol>
+    <symbol id="enter" viewBox="0 0 24 24"><path d="M19 5v8H5m5-5-5 5 5 5"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></symbol>
-    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
 
   <aside class="sidebar" aria-label="Notes">
     <div class="sidebar-header">
       <div class="brand"><span class="brand-icon"><svg aria-hidden="true"><use href="#notebook"/></svg></span>Margin</div>
-      <button id="new-note" class="primary" type="button" disabled><svg aria-hidden="true"><use href="#plus"/></svg>New note</button>
+      <button id="new-note" class="primary" type="button" title="New note" aria-label="New note" disabled><svg aria-hidden="true"><use href="#plus"/></svg></button>
     </div>
 
     <div class="sidebar-list">
@@ -53,16 +50,14 @@
     </header>
 
     <section class="note" aria-label="Note">
-      <input id="note-title" aria-label="Note title" value="Untitled" maxlength="120" autocomplete="off" readonly>
-      <textarea id="editor" aria-label="Markdown editor" aria-describedby="calculator-hint" placeholder="Start writing, or try 20 * 10 =" autofocus readonly></textarea>
+      <textarea id="editor" aria-label="Markdown editor" placeholder="Start writing…" autofocus readonly></textarea>
+      <div id="caret-mirror" aria-hidden="true"><span id="before-caret"></span><span id="at-caret"></span></div>
+      <button id="suggestion" type="button" tabindex="-1" hidden><span id="result"></span><kbd><svg aria-hidden="true"><use href="#enter"/></svg></kbd></button>
+      <span id="suggestion-status" class="sr-only" role="status"></span>
     </section>
 
     <p id="message" class="message" role="alert" hidden></p>
 
-    <footer id="calculator-hint" class="calculator-hint">
-      <div class="calculator-label"><svg aria-hidden="true"><use href="#calculator"/></svg><span>Type a calculation ending in <code>=</code></span></div>
-      <div class="completion" aria-live="polite"><strong id="result" hidden></strong><kbd>Tab</kbd><span>to insert</span></div>
-    </footer>
   </main>
 
   <template id="note-item"><li><button type="button" class="note-link"><svg aria-hidden="true"><use href="#file"/></svg><span></span></button></li></template>

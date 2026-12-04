@@ -1,15 +1,14 @@
 // @ts-check
 
 /** @typedef {{folder: string, notes: string[]}} WorkspaceInfo */
-/** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, read_note: string, save_note: string, rename_note: string, delete_note: void, calculate: string | null}} Commands */
+/** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, read_note: string, save_note: string, delete_note: void, calculate: string | null}} Commands */
 /** @typedef {{preventDefault(): void}} CloseEvent */
 /** @typedef {{onCloseRequested(handler: (event: CloseEvent) => Promise<void>): Promise<() => void>, destroy(): Promise<void>}} DesktopWindow */
 /** @typedef {{core: {invoke: <K extends keyof Commands>(command: K, arguments_?: Record<string, unknown>) => Promise<Commands[K]>}, window: {getCurrentWindow(): DesktopWindow}}} Tauri */
-/** @typedef {{expression: string, pending: Promise<string | null>, answer: string | null | undefined}} Calculation */
+/** @typedef {{expression: string, answer: string | null}} Calculation */
 
 const { core, window: desktop } = /** @type {Window & {__TAURI__: Tauri}} */ (/** @type {unknown} */ (window)).__TAURI__;
 const editor = /** @type {HTMLTextAreaElement} */ (document.querySelector('#editor'));
-const title = /** @type {HTMLInputElement} */ (document.querySelector('#note-title'));
 const newButton = /** @type {HTMLButtonElement} */ (document.querySelector('#new-note'));
 const folderButton = /** @type {HTMLButtonElement} */ (document.querySelector('#open-folder'));
 const deleteButton = /** @type {HTMLButtonElement} */ (document.querySelector('#delete-note'));
@@ -21,8 +20,12 @@ const fileLabel = /** @type {HTMLElement} */ (document.querySelector('#file-name
 const saveStatus = /** @type {HTMLElement} */ (document.querySelector('#save-status'));
 const saveLabel = /** @type {HTMLElement} */ (document.querySelector('#save-label'));
 const message = /** @type {HTMLElement} */ (document.querySelector('#message'));
-const calculatorHint = /** @type {HTMLElement} */ (document.querySelector('#calculator-hint'));
+const suggestion = /** @type {HTMLButtonElement} */ (document.querySelector('#suggestion'));
 const result = /** @type {HTMLElement} */ (document.querySelector('#result'));
+const suggestionStatus = /** @type {HTMLElement} */ (document.querySelector('#suggestion-status'));
+const mirror = /** @type {HTMLElement} */ (document.querySelector('#caret-mirror'));
+const beforeCaret = /** @type {HTMLElement} */ (document.querySelector('#before-caret'));
+const atCaret = /** @type {HTMLElement} */ (document.querySelector('#at-caret'));
 
 /** @type {string[]} */
 let notes = [];
@@ -33,7 +36,6 @@ let savedText = '';
 let busy = true;
 let closing = false;
 let saveTimer = 0;
-let auraTimer = 0;
 /** @type {Promise<boolean> | null} */
 let saving = null;
 /** @type {Calculation | null} */
@@ -58,8 +60,8 @@ function setBusy(value) {
   newButton.disabled = value;
   folderButton.disabled = value;
   deleteButton.disabled = value || name === null;
-  title.readOnly = value;
   editor.readOnly = value;
+  if (value) updateCalculation();
 }
 
 function renderNotes() {
@@ -91,7 +93,6 @@ function showNote(noteName, content) {
   savedText = content.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
   editor.value = savedText;
   editor.setSelectionRange(0, 0);
-  title.value = name?.replace(/\.(md|markdown)$/iu, '') ?? 'Untitled';
   fileLabel.textContent = name ?? 'New note';
   status(name ? 'saved' : 'pending', name ? 'Saved' : 'New draft');
   showMessage(null);
@@ -113,14 +114,13 @@ function saveNote() {
         const originalName = name;
         const lines = diskText.includes('\r\n') ? snapshot.replaceAll('\n', '\r\n') : snapshot;
         const text = diskText.startsWith('\uFEFF') ? `\uFEFF${lines}` : lines;
-        name = await core.invoke('save_note', { name, title: title.value, previous: diskText, text });
+        name = await core.invoke('save_note', { name, previous: diskText, text });
         diskText = text;
         savedText = snapshot;
 
         if (originalName === null) {
           notes.push(name);
           notes.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-          title.value = name.replace(/\.(md|markdown)$/iu, '');
           fileLabel.textContent = name;
           deleteButton.disabled = busy;
           renderNotes();
@@ -174,26 +174,59 @@ function expressionAtCursor() {
 
 function updateCalculation() {
   const expression = expressionAtCursor();
-  if (expression === (calculation?.expression ?? null)) return;
+  if (expression === (calculation?.expression ?? null)) {
+    if (calculation?.answer) positionSuggestion();
+    return;
+  }
 
-  calculation = null;
-  result.hidden = true;
-  if (calculatorHint.dataset.state === 'ready') calculatorHint.dataset.state = '';
-  if (expression === null) return;
+  suggestion.hidden = true;
+  suggestionStatus.textContent = '';
+  calculation = expression === null ? null : { expression, answer: null };
+  if (!calculation) return;
 
-  const pending = core.invoke('calculate', { expression }).catch(() => null);
-  /** @type {Calculation} */
-  const next = { expression, pending, answer: undefined };
-  calculation = next;
-  void pending.then((answer) => {
-    next.answer = answer;
-    if (calculation !== next || answer === null) return;
-    window.clearTimeout(auraTimer);
-    calculatorHint.dataset.state = 'ready';
+  const candidate = calculation;
+  void core.invoke('calculate', { expression }).then((answer) => {
+    if (calculation !== candidate || answer === null || expressionAtCursor() !== candidate.expression) return;
+    candidate.answer = answer;
     result.textContent = answer;
-    result.title = answer;
-    result.hidden = false;
-  });
+    suggestion.setAttribute('aria-label', `Insert ${answer}`);
+    positionSuggestion();
+    suggestionStatus.textContent = `${answer}. Press Enter or Tab to insert.`;
+  }).catch(() => {});
+}
+
+function positionSuggestion() {
+  const caret = editor.selectionStart;
+  mirror.style.width = `${editor.clientWidth}px`;
+  beforeCaret.textContent = editor.value.slice(0, caret);
+  atCaret.textContent = editor.value.slice(caret) || '\u200b';
+  const marker = atCaret.getClientRects()[0];
+  if (!marker) return;
+
+  const bounds = editor.getBoundingClientRect();
+  const top = marker.top - bounds.top - editor.scrollTop;
+  if (top < 0 || top + marker.height > editor.clientHeight) {
+    suggestion.hidden = true;
+    return;
+  }
+
+  suggestion.hidden = false;
+  const left = Math.max(8, Math.min(marker.left - bounds.left, editor.clientWidth - suggestion.offsetWidth - 8));
+  const below = top + marker.height + 7;
+  suggestion.style.left = `${left}px`;
+  suggestion.style.top = `${below + suggestion.offsetHeight <= editor.clientHeight ? below : Math.max(0, top - suggestion.offsetHeight - 7)}px`;
+}
+
+function acceptCalculation() {
+  const answer = calculation?.answer;
+  if (!answer || suggestion.hidden || expressionAtCursor() !== calculation?.expression) return;
+
+  const caret = editor.selectionStart;
+  const insertion = /\s/u.test(editor.value[caret - 1]) ? answer : ` ${answer}`;
+  if (!document.execCommand('insertText', false, insertion)) {
+    editor.setRangeText(insertion, caret, caret, 'end');
+    editor.dispatchEvent(new Event('input'));
+  }
 }
 
 editor.addEventListener('input', () => {
@@ -205,29 +238,18 @@ editor.addEventListener('input', () => {
 editor.addEventListener('focus', updateCalculation);
 editor.addEventListener('blur', updateCalculation);
 editor.addEventListener('selectionchange', updateCalculation);
-editor.addEventListener('keydown', async (event) => {
-  if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+editor.addEventListener('scroll', updateCalculation);
+window.addEventListener('resize', updateCalculation);
+editor.addEventListener('keydown', (event) => {
+  if ((event.key !== 'Tab' && event.key !== 'Enter') || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
 
   updateCalculation();
-  const candidate = calculation;
-  if (!candidate || candidate.answer === null) return;
+  if (!calculation?.answer || suggestion.hidden) return;
   event.preventDefault();
-  const caret = editor.selectionStart;
-  const answer = candidate.answer ?? await candidate.pending;
-  if (calculation !== candidate || editor.selectionStart !== caret || expressionAtCursor() !== candidate.expression) return;
-  if (answer === null) {
-    newButton.focus();
-    return;
-  }
-
-  const insertion = /\s/u.test(editor.value[caret - 1]) ? answer : ` ${answer}`;
-  if (!document.execCommand('insertText', false, insertion)) {
-    editor.setRangeText(insertion, caret, caret, 'end');
-    editor.dispatchEvent(new Event('input'));
-  }
-  calculatorHint.dataset.state = 'inserted';
-  auraTimer = window.setTimeout(() => { calculatorHint.dataset.state = ''; }, 480);
+  acceptCalculation();
 });
+suggestion.addEventListener('pointerdown', (event) => event.preventDefault());
+suggestion.addEventListener('click', acceptCalculation);
 
 newButton.addEventListener('click', () => void selectNote(null));
 folderButton.addEventListener('click', async () => {
@@ -246,37 +268,6 @@ folderButton.addEventListener('click', async () => {
   } finally {
     setBusy(false);
     editor.focus();
-  }
-});
-
-title.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    title.blur();
-    editor.focus();
-  }
-});
-
-title.addEventListener('change', async () => {
-  if (busy || name === null) return;
-  const previousName = name;
-  const nextTitle = title.value;
-  setBusy(true);
-
-  try {
-    if (await saveNote()) {
-      name = await core.invoke('rename_note', { name: previousName, title: nextTitle, previous: diskText });
-      notes = notes.map((noteName) => noteName === previousName ? /** @type {string} */ (name) : noteName);
-      notes.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-      fileLabel.textContent = name;
-      renderNotes();
-      showMessage(null);
-    }
-  } catch (error) {
-    showMessage(error);
-  } finally {
-    title.value = (name ?? previousName).replace(/\.(md|markdown)$/iu, '');
-    setBusy(false);
   }
 });
 

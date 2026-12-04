@@ -1,0 +1,14 @@
+{
+  "name": "margin-notes",
+  "productName": "Margin",
+  "version": "1.0.0",
+  "description": "A local Markdown notebook with a built-in calculator.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

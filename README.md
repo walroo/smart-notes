@@ -1,0 +1,19 @@
+# Margin
+
+Margin is a small, local Markdown notebook for Windows. It opens to a blank draft with the cursor in the editor. Start typing and Margin saves the draft as a `.md` file.
+
+## Download
+
+Download `Margin.exe` from the [latest GitHub release](https://github.com/walroo/smart-notes/releases/latest) and run it. The portable app uses Microsoft Edge WebView2, which is included on current Windows systems.
+
+## Use Margin
+
+- Type `20 * 10 =` on its own line. When the answer appears, press **Tab** to insert it. The calculator supports decimals, parentheses, `+`, `-`, `*`, `/`, `%`, and `^`.
+- Press **Ctrl+N** for a new draft or **Ctrl+S** to save immediately. Edit the title to rename a note.
+- Click **Open folder** to work with Markdown files in a folder you choose. Margin remembers the folder on the next launch. By default it saves to `%LOCALAPPDATA%\io.github.walroo.margin\Notes`.
+
+## Build
+
+Install the [Tauri prerequisites for Windows](https://v2.tauri.app/start/prerequisites/). Run `cargo build --release --features custom-protocol` in `src-tauri`. The executable is written to `src-tauri/target/release/margin.exe`.
+
+The Rust tests run with `cargo test --features custom-protocol` in `src-tauri`. To type-check the interface, run `npm ci` and `npm run check` from the repository root.

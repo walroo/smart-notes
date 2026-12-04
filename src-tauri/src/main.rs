@@ -1,0 +1,234 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod calculator;
+
+use serde::Serialize;
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tempfile::NamedTempFile;
+
+struct Workspace {
+    folder: PathBuf,
+    settings_file: PathBuf,
+}
+
+#[derive(Serialize)]
+struct WorkspaceInfo {
+    folder: String,
+    notes: Vec<String>,
+}
+
+impl Workspace {
+    fn info(&self) -> Result<WorkspaceInfo, String> {
+        let mut notes: Vec<String> = Vec::new();
+        for entry in fs::read_dir(&self.folder).map_err(|error: io::Error| error.to_string())? {
+            let entry: fs::DirEntry = entry.map_err(|error: io::Error| error.to_string())?;
+            let name: String = entry.file_name().to_string_lossy().into_owned();
+            if is_markdown(&name) && entry.file_type().is_ok_and(|kind: fs::FileType| kind.is_file()) {
+                notes.push(name);
+            }
+        }
+        notes.sort_by_cached_key(|name: &String| name.to_lowercase());
+
+        Ok(WorkspaceInfo {
+            folder: self.folder.to_string_lossy().into_owned(),
+            notes,
+        })
+    }
+
+    fn note_path(&self, name: &str) -> Result<PathBuf, String> {
+        if !is_markdown(name) {
+            return Err(String::from("Choose a valid Markdown note."));
+        }
+        let path: PathBuf = self.folder.join(name);
+        let metadata: fs::Metadata = fs::symlink_metadata(&path).map_err(|error: io::Error| error.to_string())?;
+        if !metadata.is_file() {
+            return Err(String::from("This note is no longer a regular file."));
+        }
+        Ok(path)
+    }
+}
+
+fn is_markdown(name: &str) -> bool {
+    !name.chars().any(|character: char| character.is_control() || "<>:\"/\\|?*".contains(character))
+        && Path::new(name).extension().and_then(|extension| extension.to_str())
+            .is_some_and(|extension: &str| extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown"))
+}
+
+fn filename(title: &str) -> Result<String, String> {
+    let title: &str = title.trim();
+    let name: String = if is_markdown(title) { title.to_owned() } else { format!("{title}.md") };
+    let stem: String = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let reserved: bool = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ["COM", "LPT"].iter().any(|prefix: &&str| {
+            stem.strip_prefix(*prefix).is_some_and(|suffix: &str| suffix.chars().count() == 1 && "123456789¹²³".contains(suffix))
+        });
+
+    if title.is_empty() || title.starts_with('.') || title.ends_with('.') || title.encode_utf16().count() > 120 || reserved || !is_markdown(&name) {
+        return Err(String::from("Choose a valid note title under 121 characters."));
+    }
+    Ok(name)
+}
+
+fn lock_workspace<'a>(workspace: &'a Mutex<Workspace>) -> Result<MutexGuard<'a, Workspace>, String> {
+    workspace.lock().map_err(|_| String::from("Reopen Margin to access your notes."))
+}
+
+fn create_note(folder: &Path, title: &str, text: &str) -> Result<String, String> {
+    let name: String = filename(title)?;
+    let (stem, extension): (&str, &str) = name.rsplit_once('.').expect("Markdown filename has an extension");
+    let mut index: usize = 1;
+
+    loop {
+        let next_name: String = if index == 1 { name.clone() } else { format!("{stem} {index}.{extension}") };
+        let path: PathBuf = folder.join(&next_name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()) {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(error.to_string());
+                }
+                return Ok(next_name);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => index += 1,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
+
+fn check_revision(path: &Path, previous: &str) -> Result<(), String> {
+    let current: String = fs::read_to_string(path).map_err(|error: io::Error| error.to_string())?;
+    if current != previous {
+        return Err(String::from("This file changed on disk. Copy your edits before reopening the note."));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_notes(workspace: State<'_, Mutex<Workspace>>) -> Result<WorkspaceInfo, String> {
+    lock_workspace(&workspace)?.info()
+}
+
+#[tauri::command]
+async fn open_folder(app: AppHandle, workspace: State<'_, Mutex<Workspace>>) -> Result<Option<WorkspaceInfo>, String> {
+    let current: PathBuf = lock_workspace(&workspace)?.folder.clone();
+    let Some(chosen) = app.dialog().file().set_directory(current).blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let folder: PathBuf = chosen.into_path().map_err(|error| error.to_string())?;
+    let mut stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
+    let next: Workspace = Workspace { folder, settings_file: stored.settings_file.clone() };
+    let info: WorkspaceInfo = next.info()?;
+    fs::write(&next.settings_file, next.folder.to_string_lossy().as_bytes()).map_err(|error: io::Error| error.to_string())?;
+    *stored = next;
+    Ok(Some(info))
+}
+
+#[tauri::command]
+fn read_note(workspace: State<'_, Mutex<Workspace>>, name: String) -> Result<String, String> {
+    let stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
+    fs::read_to_string(stored.note_path(&name)?).map_err(|error: io::Error| error.to_string())
+}
+
+#[tauri::command]
+fn save_note(workspace: State<'_, Mutex<Workspace>>, name: Option<String>, title: String, previous: String, text: String) -> Result<String, String> {
+    let stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
+    let Some(name) = name else {
+        return create_note(&stored.folder, &title, &text);
+    };
+    let path: PathBuf = stored.note_path(&name)?;
+    check_revision(&path, &previous)?;
+    let mut temporary: NamedTempFile = NamedTempFile::new_in(&stored.folder).map_err(|error: io::Error| error.to_string())?;
+    temporary.write_all(text.as_bytes()).map_err(|error: io::Error| error.to_string())?;
+    temporary.as_file().sync_all().map_err(|error: io::Error| error.to_string())?;
+    temporary.persist(path).map_err(|error: tempfile::PersistError| error.to_string())?;
+    Ok(name)
+}
+
+#[tauri::command]
+fn rename_note(workspace: State<'_, Mutex<Workspace>>, name: String, title: String, previous: String) -> Result<String, String> {
+    let stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
+    let source: PathBuf = stored.note_path(&name)?;
+    check_revision(&source, &previous)?;
+    let new_name: String = filename(&title)?;
+    let target: PathBuf = stored.folder.join(&new_name);
+    if source != target {
+        if fs::symlink_metadata(&target).is_ok() && fs::canonicalize(&source).ok() != fs::canonicalize(&target).ok() {
+            return Err(String::from("A note with that name already exists."));
+        }
+        fs::rename(&source, &target).map_err(|error: io::Error| error.to_string())?;
+    }
+    Ok(new_name)
+}
+
+#[tauri::command]
+fn delete_note(workspace: State<'_, Mutex<Workspace>>, name: String, previous: String) -> Result<(), String> {
+    let stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
+    let path: PathBuf = stored.note_path(&name)?;
+    check_revision(&path, &previous)?;
+    fs::remove_file(path).map_err(|error: io::Error| error.to_string())
+}
+
+#[tauri::command]
+fn calculate(expression: String) -> Option<String> {
+    calculator::calculate(&expression)
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app: &mut tauri::App| {
+            let data: PathBuf = app.path().app_local_data_dir()?;
+            let default_folder: PathBuf = data.join("Notes");
+            fs::create_dir_all(&default_folder)?;
+            let settings_file: PathBuf = data.join("folder.txt");
+            let folder: PathBuf = fs::read_to_string(&settings_file).ok().map(PathBuf::from)
+                .filter(|path: &PathBuf| path.is_absolute() && path.is_dir())
+                .unwrap_or(default_folder);
+            app.manage(Mutex::new(Workspace { folder, settings_file }));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![list_notes, open_folder, read_note, save_note, rename_note, delete_note, calculate])
+        .run(tauri::generate_context!())
+        .expect("Margin could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Workspace, check_revision, create_note, filename};
+    use std::{fs, path::PathBuf};
+
+    #[test]
+    fn creates_distinct_markdown_files_and_checks_revisions() {
+        let folder: tempfile::TempDir = tempfile::tempdir().unwrap();
+        let first: String = create_note(folder.path(), "Untitled", "20 * 10 = 200").unwrap();
+        let second: String = create_note(folder.path(), "Untitled", "# Another note").unwrap();
+        assert_eq!(first, "Untitled.md");
+        assert_eq!(second, "Untitled 2.md");
+        let workspace: Workspace = Workspace {
+            folder: folder.path().to_path_buf(),
+            settings_file: folder.path().join("folder.txt"),
+        };
+        let path: PathBuf = workspace.note_path(&first).unwrap();
+        assert!(check_revision(&path, "20 * 10 = 200").is_ok());
+        fs::write(&path, "edited elsewhere").unwrap();
+        assert!(check_revision(&path, "20 * 10 = 200").is_err());
+        assert!(workspace.note_path("../outside.md").is_err());
+        assert_eq!(workspace.info().unwrap().notes.len(), 2);
+    }
+
+    #[test]
+    fn accepts_markdown_names_and_rejects_unsafe_filenames() {
+        assert_eq!(filename("Budget 2026").unwrap(), "Budget 2026.md");
+        assert_eq!(filename("Budget.MD").unwrap(), "Budget.MD");
+        assert!(filename("C:\\Users\\wrong.md").is_err());
+        assert!(filename("CON.md").is_err());
+    }
+}

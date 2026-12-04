@@ -3,20 +3,28 @@
 import { highlightMarkdown } from './markdown.js';
 
 /** @typedef {{folder: string, notes: string[]}} WorkspaceInfo */
-/** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, read_note: string, save_note: string, delete_note: void, calculate: string | null}} Commands */
+/** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, read_note: string, save_note: string, rename_note: string, delete_note: void, calculate: string | null}} Commands */
 /** @typedef {{preventDefault(): void}} CloseEvent */
 /** @typedef {{onCloseRequested(handler: (event: CloseEvent) => Promise<void>): Promise<() => void>, destroy(): Promise<void>}} DesktopWindow */
 /** @typedef {{core: {invoke: <K extends keyof Commands>(command: K, arguments_?: Record<string, unknown>) => Promise<Commands[K]>}, window: {getCurrentWindow(): DesktopWindow}}} Tauri */
-/** @typedef {{expression: string, answer: string | null}} Calculation */
+/** @typedef {{line: string, completion: string | null}} Calculation */
+/** @typedef {'rename_note' | 'delete_note'} NoteAction */
 
 const { core, window: desktop } = /** @type {Window & {__TAURI__: Tauri}} */ (/** @type {unknown} */ (window)).__TAURI__;
 const editor = /** @type {HTMLTextAreaElement} */ (document.querySelector('#editor'));
 const markdownLayer = /** @type {HTMLElement} */ (document.querySelector('#markdown-layer'));
 const newButton = /** @type {HTMLButtonElement} */ (document.querySelector('#new-note'));
 const folderButton = /** @type {HTMLButtonElement} */ (document.querySelector('#open-folder'));
-const deleteButton = /** @type {HTMLButtonElement} */ (document.querySelector('#delete-note'));
+const optionsButton = /** @type {HTMLButtonElement} */ (document.querySelector('#note-options'));
 const sidebar = /** @type {HTMLUListElement} */ (document.querySelector('#notes-list'));
 const item = /** @type {HTMLTemplateElement} */ (document.querySelector('#note-item'));
+const folderItem = /** @type {HTMLTemplateElement} */ (document.querySelector('#folder-item'));
+const noteMenu = /** @type {HTMLDivElement} */ (document.querySelector('#note-menu'));
+const noteDialog = /** @type {HTMLDialogElement} */ (document.querySelector('#note-dialog'));
+const dialogTitle = /** @type {HTMLElement} */ (document.querySelector('#dialog-title'));
+const dialogDescription = /** @type {HTMLElement} */ (document.querySelector('#dialog-description'));
+const dialogName = /** @type {HTMLInputElement} */ (document.querySelector('#dialog-name'));
+const dialogAccept = /** @type {HTMLButtonElement} */ (document.querySelector('#dialog-accept'));
 const emptyList = /** @type {HTMLElement} */ (document.querySelector('#empty-list'));
 const folderLabel = /** @type {HTMLElement} */ (document.querySelector('#workspace-label'));
 const fileLabel = /** @type {HTMLElement} */ (document.querySelector('#file-name'));
@@ -43,6 +51,11 @@ let saveTimer = 0;
 let saving = null;
 /** @type {Calculation | null} */
 let calculation = null;
+const collapsedFolders = new Set();
+/** @type {string | null} */
+let actionNote = null;
+/** @type {NoteAction} */
+let noteAction = 'delete_note';
 
 /** @param {'saved' | 'pending' | 'error'} state @param {string} label */
 function status(state, label) {
@@ -62,7 +75,7 @@ function setBusy(value) {
   busy = value;
   newButton.disabled = value;
   folderButton.disabled = value;
-  deleteButton.disabled = value || name === null;
+  optionsButton.disabled = value || name === null;
   editor.readOnly = value;
   if (value) updateCalculation();
 }
@@ -70,23 +83,65 @@ function setBusy(value) {
 function renderNotes() {
   sidebar.replaceChildren();
   emptyList.hidden = notes.length > 0;
+  const folders = new Map([['', sidebar]]);
   for (const noteName of notes) {
+    const segments = noteName.split('/');
+    const filename = segments.pop() ?? noteName;
+    let parent = sidebar;
+    let folderPath = '';
+
+    for (const segment of segments) {
+      folderPath += `${segment}/`;
+      const existing = folders.get(folderPath);
+      if (existing) {
+        parent = existing;
+        continue;
+      }
+      const path = folderPath;
+      const folder = /** @type {DocumentFragment} */ (folderItem.content.cloneNode(true));
+      const details = /** @type {HTMLDetailsElement} */ (folder.querySelector('details'));
+      const label = /** @type {HTMLSpanElement} */ (folder.querySelector('summary span'));
+      const children = /** @type {HTMLUListElement} */ (folder.querySelector('ul'));
+      label.textContent = segment;
+      details.open = !collapsedFolders.has(path);
+      details.addEventListener('toggle', () => {
+        if (!details.isConnected) return;
+        if (details.open) collapsedFolders.delete(path);
+        else collapsedFolders.add(path);
+      });
+      parent.insertBefore(folder, parent.querySelector(':scope > .note-row'));
+      folders.set(path, children);
+      parent = children;
+    }
+
     const row = /** @type {DocumentFragment} */ (item.content.cloneNode(true));
-    const button = /** @type {HTMLButtonElement} */ (row.querySelector('button'));
+    const button = /** @type {HTMLButtonElement} */ (row.querySelector('.note-link'));
+    const options = /** @type {HTMLButtonElement} */ (row.querySelector('.row-options'));
     const label = /** @type {HTMLSpanElement} */ (button.querySelector('span'));
     button.title = noteName;
     button.setAttribute('aria-current', String(noteName === name));
-    label.textContent = noteName.replace(/\.(md|markdown)$/iu, '');
+    label.textContent = filename.replace(/\.(md|markdown)$/iu, '');
     button.addEventListener('click', () => void selectNote(noteName));
-    sidebar.append(row);
+    button.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      const bounds = button.getBoundingClientRect();
+      openActions(noteName, event.clientX || bounds.left, event.clientY || bounds.bottom);
+    });
+    options.setAttribute('aria-label', `Actions for ${label.textContent}`);
+    options.addEventListener('click', () => {
+      const bounds = options.getBoundingClientRect();
+      openActions(noteName, bounds.left, bounds.bottom);
+    });
+    parent.append(row);
   }
 }
 
 /** @param {WorkspaceInfo} workspace */
 function applyWorkspace(workspace) {
   notes = workspace.notes;
+  collapsedFolders.clear();
   folderLabel.textContent = workspace.folder.split(/[/\\]/u).filter(Boolean).at(-1) ?? workspace.folder;
-  folderLabel.title = workspace.folder;
+  folderButton.title = `Open folder · ${workspace.folder}`;
 }
 
 /** @param {string | null} noteName @param {string} content */
@@ -95,8 +150,9 @@ function showNote(noteName, content) {
   diskText = content;
   savedText = content.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
   editor.value = savedText;
-  renderMarkdown();
   editor.setSelectionRange(0, 0);
+  editor.scrollTop = 0;
+  renderMarkdown();
   fileLabel.textContent = name ?? 'New note';
   status(name ? 'saved' : 'pending', name ? 'Saved' : 'New draft');
   showMessage(null);
@@ -132,7 +188,7 @@ function saveNote() {
           notes.push(name);
           notes.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
           fileLabel.textContent = name;
-          deleteButton.disabled = busy;
+          optionsButton.disabled = busy;
           renderNotes();
         }
       }
@@ -168,7 +224,7 @@ async function selectNote(noteName) {
 }
 
 /** @returns {string | null} */
-function expressionAtCursor() {
+function calculationAtCursor() {
   const start = editor.selectionStart;
   if (document.activeElement !== editor || editor.readOnly || start !== editor.selectionEnd || start === 0) return null;
 
@@ -176,32 +232,40 @@ function expressionAtCursor() {
   const lineStart = text.lastIndexOf('\n', start - 1) + 1;
   const nextLine = text.indexOf('\n', start);
   const line = text.slice(lineStart, start).trimEnd();
-  if (!line.endsWith('=') || text.slice(start, nextLine === -1 ? text.length : nextLine).trim()) return null;
+  if (text.slice(start, nextLine === -1 ? text.length : nextLine).trim()) return null;
 
-  const expression = line.slice(0, -1).trim();
-  return expression.length > 0 && expression.length <= 256 && /^[\d.+*/%()^\s−×÷-]+$/u.test(expression) ? expression : null;
+  const hasEquals = line.endsWith('=');
+  const expression = hasEquals ? line.slice(0, -1).trim() : line.trim();
+  if (!expression || expression.length > 256 || !/^[\d.+*/%()^\s−×÷-]+$/u.test(expression)) return null;
+  if (!hasEquals && (!/[+*/%\^−×÷-]/u.test(expression.replace(/^[+−-]/u, '')) || /^\d{4}-\d{2}-\d{2}$/u.test(expression))) return null;
+  return line;
 }
 
 function updateCalculation() {
-  const expression = expressionAtCursor();
-  if (expression === (calculation?.expression ?? null)) {
-    if (calculation?.answer) positionSuggestion();
+  const line = calculationAtCursor();
+  if (line === (calculation?.line ?? null)) {
+    if (calculation?.completion) positionSuggestion();
     return;
   }
 
   suggestion.hidden = true;
   suggestionStatus.textContent = '';
-  calculation = expression === null ? null : { expression, answer: null };
-  if (!calculation) return;
+  if (line === null) {
+    calculation = null;
+    return;
+  }
 
+  calculation = { line, completion: null };
   const candidate = calculation;
+  const hasEquals = line.endsWith('=');
+  const expression = hasEquals ? line.slice(0, -1).trim() : line.trim();
   void core.invoke('calculate', { expression }).then((answer) => {
-    if (calculation !== candidate || answer === null || expressionAtCursor() !== candidate.expression) return;
-    candidate.answer = answer;
-    result.textContent = answer;
-    suggestion.setAttribute('aria-label', `Insert ${answer}`);
+    if (calculation !== candidate || answer === null || calculationAtCursor() !== candidate.line) return;
+    candidate.completion = hasEquals ? answer : `= ${answer}`;
+    result.textContent = candidate.completion;
+    suggestion.setAttribute('aria-label', `Insert ${candidate.completion}`);
     positionSuggestion();
-    suggestionStatus.textContent = `${answer}. Press Enter or Tab to insert.`;
+    suggestionStatus.textContent = `${candidate.completion}. Press Enter or Tab to insert.`;
   }).catch(() => {});
 }
 
@@ -228,11 +292,11 @@ function positionSuggestion() {
 }
 
 function acceptCalculation() {
-  const answer = calculation?.answer;
-  if (!answer || suggestion.hidden || expressionAtCursor() !== calculation?.expression) return;
+  const completion = calculation?.completion;
+  if (!completion || suggestion.hidden || calculationAtCursor() !== calculation?.line) return;
 
   const caret = editor.selectionStart;
-  const insertion = /\s/u.test(editor.value[caret - 1]) ? answer : ` ${answer}`;
+  const insertion = /\s/u.test(editor.value[caret - 1]) ? completion : ` ${completion}`;
   if (!document.execCommand('insertText', false, insertion)) {
     editor.setRangeText(insertion, caret, caret, 'end');
     editor.dispatchEvent(new Event('input'));
@@ -262,7 +326,7 @@ editor.addEventListener('keydown', (event) => {
   if ((event.key !== 'Tab' && event.key !== 'Enter') || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
 
   updateCalculation();
-  if (!calculation?.answer || suggestion.hidden) return;
+  if (!calculation?.completion || suggestion.hidden) return;
   event.preventDefault();
   acceptCalculation();
 });
@@ -289,15 +353,64 @@ folderButton.addEventListener('click', async () => {
   }
 });
 
-deleteButton.addEventListener('click', async () => {
-  if (busy || name === null || !window.confirm(`Permanently delete “${name}”?`)) return;
-  const deletedName = name;
+/** @param {string} filename @param {number} x @param {number} y */
+function openActions(filename, x, y) {
+  if (busy || noteDialog.open) return;
+  actionNote = filename;
+  if (!noteMenu.matches(':popover-open')) noteMenu.showPopover();
+  noteMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - noteMenu.offsetWidth - 8))}px`;
+  noteMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - noteMenu.offsetHeight - 8))}px`;
+  noteMenu.querySelector('button')?.focus();
+}
+
+/** @param {NoteAction} action */
+function confirmNoteAction(action) {
+  if (!actionNote || busy) return;
+  noteMenu.hidePopover();
+  noteAction = action;
+  const renaming = action === 'rename_note';
+  const filename = actionNote.split('/').at(-1) ?? actionNote;
+  dialogTitle.textContent = renaming ? 'Rename note' : 'Delete note?';
+  dialogDescription.textContent = renaming ? '' : `“${filename}” will move to .margin-trash in the open folder.`;
+  dialogName.hidden = !renaming;
+  dialogName.required = renaming;
+  dialogName.value = renaming ? filename.replace(/\.(md|markdown)$/iu, '') : '';
+  dialogAccept.textContent = renaming ? 'Rename' : 'Delete note';
+  dialogAccept.classList.toggle('danger', !renaming);
+  noteDialog.returnValue = '';
+  noteDialog.showModal();
+  if (renaming) dialogName.select();
+  else noteDialog.querySelector('button')?.focus();
+}
+
+optionsButton.addEventListener('click', () => {
+  if (name === null) return;
+  const bounds = optionsButton.getBoundingClientRect();
+  openActions(name, bounds.right, bounds.bottom);
+});
+document.querySelector('#menu-rename')?.addEventListener('click', () => confirmNoteAction('rename_note'));
+document.querySelector('#menu-delete')?.addEventListener('click', () => confirmNoteAction('delete_note'));
+noteDialog.addEventListener('close', async () => {
+  if (busy || !actionNote || noteDialog.returnValue !== 'accept') return;
+  const target = actionNote;
   setBusy(true);
   try {
     if (await saveNote()) {
-      await core.invoke('delete_note', { name: deletedName, previous: diskText });
-      notes = notes.filter((noteName) => noteName !== deletedName);
-      showNote(null, '');
+      const previous = target === name ? diskText : await core.invoke('read_note', { name: target });
+      if (noteAction === 'rename_note') {
+        const renamed = await core.invoke('rename_note', { name: target, title: dialogName.value, previous });
+        notes = notes.map((noteName) => noteName === target ? renamed : noteName);
+        notes.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+        if (target === name) {
+          name = renamed;
+          fileLabel.textContent = renamed;
+        }
+      } else {
+        await core.invoke('delete_note', { name: target, previous });
+        notes = notes.filter((noteName) => noteName !== target);
+        if (target === name) showNote(null, '');
+      }
+      renderNotes();
     }
   } catch (error) {
     showMessage(error);
@@ -308,7 +421,7 @@ deleteButton.addEventListener('click', async () => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if (!event.ctrlKey || event.shiftKey || event.altKey || busy) return;
+  if (!event.ctrlKey || event.shiftKey || event.altKey || busy || noteDialog.open) return;
   if (event.key.toLowerCase() === 'n') {
     event.preventDefault();
     void selectNote(null);

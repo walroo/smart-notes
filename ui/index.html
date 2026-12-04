@@ -18,25 +18,23 @@
     <symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5"/></symbol>
     <symbol id="enter" viewBox="0 0 24 24"><path d="M19 5v8H5m5-5-5 5 5 5"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></symbol>
+    <symbol id="more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="rename" viewBox="0 0 24 24"><path d="m4 16 12-12 4 4L8 20H4zM13 7l4 4"/></symbol>
   </svg>
 
   <aside class="sidebar" aria-label="Notes">
-    <div class="sidebar-header">
-      <div class="brand"><span class="brand-icon"><svg aria-hidden="true"><use href="#notebook"/></svg></span>Margin</div>
-      <button id="new-note" class="primary" type="button" title="New note" aria-label="New note" disabled><svg aria-hidden="true"><use href="#plus"/></svg></button>
-    </div>
-
+    <header class="sidebar-header">
+      <span class="brand"><span class="brand-icon"><svg aria-hidden="true"><use href="#notebook"/></svg></span>Files</span>
+      <button id="new-note" class="primary" type="button" title="New note (Ctrl+N)" disabled><svg aria-hidden="true"><use href="#plus"/></svg>New</button>
+    </header>
     <div class="sidebar-list">
-      <div class="list-header">
-        <span>Notes</span>
-      </div>
       <ul id="notes-list" aria-label="Markdown files"></ul>
       <p id="empty-list" class="empty-list" hidden>No notes yet</p>
     </div>
 
     <div class="workspace">
-      <button id="open-folder" class="workspace-button" type="button" disabled><svg aria-hidden="true"><use href="#folder"/></svg><span>Open folder</span></button>
-      <span id="workspace-label"></span>
+      <button id="open-folder" class="workspace-button" type="button" aria-label="Open folder" disabled><svg aria-hidden="true"><use href="#folder"/></svg><span id="workspace-label">Open folder</span><svg class="folder-picker-arrow" aria-hidden="true"><use href="#chevron"/></svg></button>
     </div>
   </aside>
 
@@ -45,7 +43,7 @@
       <span class="file-label"><svg aria-hidden="true"><use href="#file"/></svg><span id="file-name">New note</span></span>
       <div class="toolbar-actions">
         <span id="save-status" class="save-status" data-state="pending" role="status"><svg aria-hidden="true"><use href="#check"/></svg><span id="save-label">Opening notes</span></span>
-        <button id="delete-note" class="icon-button delete-button" type="button" title="Delete note" aria-label="Delete note" disabled><svg aria-hidden="true"><use href="#trash"/></svg></button>
+        <button id="note-options" class="icon-button" type="button" title="Note actions" aria-label="Note actions" aria-haspopup="true" disabled><svg aria-hidden="true"><use href="#more"/></svg></button>
       </div>
     </header>
 
@@ -61,6 +59,21 @@
 
   </main>
 
-  <template id="note-item"><li><button type="button" class="note-link"><svg aria-hidden="true"><use href="#file"/></svg><span></span></button></li></template>
+  <template id="note-item"><li class="note-row"><button type="button" class="note-link"><svg aria-hidden="true"><use href="#file"/></svg><span></span></button><button class="icon-button row-options" type="button" aria-haspopup="true"><svg aria-hidden="true"><use href="#more"/></svg></button></li></template>
+  <template id="folder-item"><li><details open><summary><svg class="folder-chevron" aria-hidden="true"><use href="#chevron"/></svg><svg aria-hidden="true"><use href="#folder"/></svg><span></span></summary><ul class="folder-children"></ul></details></li></template>
+
+  <div id="note-menu" popover aria-label="Note actions">
+    <button id="menu-rename" type="button"><svg aria-hidden="true"><use href="#rename"/></svg>Rename</button>
+    <button id="menu-delete" class="danger" type="button"><svg aria-hidden="true"><use href="#trash"/></svg>Delete note…</button>
+  </div>
+
+  <dialog id="note-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
+    <form method="dialog">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-description"></p>
+      <input id="dialog-name" type="text" aria-label="Note name" maxlength="120" autocomplete="off" spellcheck="false">
+      <div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button id="dialog-accept" value="accept"></button></div>
+    </form>
+  </dialog>
 </body>
 </html>

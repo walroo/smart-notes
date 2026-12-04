@@ -1,5 +1,7 @@
 // @ts-check
 
+import { highlightMarkdown } from './markdown.js';
+
 /** @typedef {{folder: string, notes: string[]}} WorkspaceInfo */
 /** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, read_note: string, save_note: string, delete_note: void, calculate: string | null}} Commands */
 /** @typedef {{preventDefault(): void}} CloseEvent */
@@ -9,6 +11,7 @@
 
 const { core, window: desktop } = /** @type {Window & {__TAURI__: Tauri}} */ (/** @type {unknown} */ (window)).__TAURI__;
 const editor = /** @type {HTMLTextAreaElement} */ (document.querySelector('#editor'));
+const markdownLayer = /** @type {HTMLElement} */ (document.querySelector('#markdown-layer'));
 const newButton = /** @type {HTMLButtonElement} */ (document.querySelector('#new-note'));
 const folderButton = /** @type {HTMLButtonElement} */ (document.querySelector('#open-folder'));
 const deleteButton = /** @type {HTMLButtonElement} */ (document.querySelector('#delete-note'));
@@ -92,12 +95,19 @@ function showNote(noteName, content) {
   diskText = content;
   savedText = content.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
   editor.value = savedText;
+  renderMarkdown();
   editor.setSelectionRange(0, 0);
   fileLabel.textContent = name ?? 'New note';
   status(name ? 'saved' : 'pending', name ? 'Saved' : 'New draft');
   showMessage(null);
   renderNotes();
   updateCalculation();
+}
+
+function renderMarkdown() {
+  markdownLayer.replaceChildren(highlightMarkdown(editor.value));
+  markdownLayer.style.width = `${editor.clientWidth}px`;
+  markdownLayer.scrollTop = editor.scrollTop;
 }
 
 /** @returns {Promise<boolean>} */
@@ -230,6 +240,7 @@ function acceptCalculation() {
 }
 
 editor.addEventListener('input', () => {
+  renderMarkdown();
   window.clearTimeout(saveTimer);
   status('pending', 'Editing…');
   saveTimer = window.setTimeout(() => void saveNote(), 220);
@@ -238,8 +249,15 @@ editor.addEventListener('input', () => {
 editor.addEventListener('focus', updateCalculation);
 editor.addEventListener('blur', updateCalculation);
 editor.addEventListener('selectionchange', updateCalculation);
-editor.addEventListener('scroll', updateCalculation);
-window.addEventListener('resize', updateCalculation);
+editor.addEventListener('scroll', () => {
+  markdownLayer.scrollTop = editor.scrollTop;
+  updateCalculation();
+});
+window.addEventListener('resize', () => {
+  markdownLayer.style.width = `${editor.clientWidth}px`;
+  markdownLayer.scrollTop = editor.scrollTop;
+  updateCalculation();
+});
 editor.addEventListener('keydown', (event) => {
   if ((event.key !== 'Tab' && event.key !== 'Enter') || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
 

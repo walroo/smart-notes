@@ -11,6 +11,7 @@ Download `Margin.exe` from the [latest GitHub release](https://github.com/walroo
 - Type `20 * 10` on its own line. Press **Enter** or **Tab**, or click the suggestion to insert `= 200`. If you type the equals sign yourself, Margin inserts just the answer.
 - Press **Ctrl+N** for a new draft or **Ctrl+S** to save immediately. The first line can be a Markdown heading, such as `# Budget`.
 - Headings, `**bold**`, `*italics*`, lists, quotes, links, and code get styling as you type. The Markdown characters stay editable.
+- Typing a space or starting a new line corrects common English typos in prose. Press **Ctrl+Z** to undo a correction.
 - Click **Open folder** to work with Markdown files in a folder you choose. Margin remembers the folder on the next launch. By default it saves to `%LOCALAPPDATA%\io.github.walroo.margin\Notes`.
 - Click **Open file** or press **Ctrl+O** to edit a `.md` or `.markdown` file in place. The Files sidebar switches to the file’s containing folder.
 - Expand folders in the Files sidebar. Right-click a note or use **…** to rename or delete it. Deleted notes can be recovered from `.margin-trash` inside the open folder.

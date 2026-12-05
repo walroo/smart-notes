@@ -2,6 +2,39 @@
 
 import { highlightMarkdown } from './markdown.js';
 
+/** @type {ReadonlyMap<string, string>} */
+const typos = new Map([
+  ['accomodate', 'accommodate'],
+  ['adress', 'address'],
+  ['agian', 'again'],
+  ['alot', 'a lot'],
+  ['becuase', 'because'],
+  ['calender', 'calendar'],
+  ['definately', 'definitely'],
+  ['enviroment', 'environment'],
+  ['foward', 'forward'],
+  ['freind', 'friend'],
+  ['happend', 'happened'],
+  ['hte', 'the'],
+  ['immediatly', 'immediately'],
+  ['liek', 'like'],
+  ['maintenence', 'maintenance'],
+  ['neccessary', 'necessary'],
+  ['ocassion', 'occasion'],
+  ['occured', 'occurred'],
+  ['peice', 'piece'],
+  ['recieve', 'receive'],
+  ['seperate', 'separate'],
+  ['shoudl', 'should'],
+  ['teh', 'the'],
+  ['thier', 'their'],
+  ['tongiht', 'tonight'],
+  ['tommorow', 'tomorrow'],
+  ['untill', 'until'],
+  ['wierd', 'weird'],
+  ['woudl', 'would'],
+]);
+
 /** @typedef {{folder: string, notes: string[]}} WorkspaceInfo */
 /** @typedef {{workspace: WorkspaceInfo, name: string, text: string}} OpenedFile */
 /** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, open_file: OpenedFile | null, read_note: string, save_note: string, rename_note: string, delete_note: void, calculate: string | null}} Commands */
@@ -315,7 +348,55 @@ function acceptCalculation() {
   }
 }
 
-editor.addEventListener('input', () => {
+/** @param {InputEvent} event */
+function correctTyping(event) {
+  const separator = event.inputType === 'insertLineBreak' ? '\n' : event.data;
+  if (event.isComposing || (separator !== ' ' && separator !== '\n')) return;
+  if (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak') return;
+
+  const caret = editor.selectionStart;
+  const text = editor.value;
+  const lineStart = text.lastIndexOf('\n', caret - 2) + 1;
+  const lineEnd = text.indexOf('\n', caret);
+  const line = text.slice(lineStart, separator === '\n' ? caret - 1 : lineEnd === -1 ? text.length : lineEnd);
+  const beforeSeparator = text.slice(lineStart, caret - 1);
+  const match = /(?:^|[\s*_~])([A-Za-z]+)$/u.exec(beforeSeparator);
+  if (!match || (separator === ' ' && /[\p{L}\p{N}_]/u.test(text[caret] ?? ''))) return;
+
+  const word = match[1];
+  const lower = word.toLowerCase();
+  const titleCase = word === lower[0].toUpperCase() + lower.slice(1);
+  const replacement = typos.get(lower);
+  if (replacement === undefined || (word !== lower && !titleCase)) return;
+  if (/^(?: {4}|\t)|[\u0060[\]<>]|:\/\//u.test(line)) return;
+
+  let fence = '';
+  let frontMatter = false;
+  const previousLines = text.slice(0, lineStart).split('\n');
+  for (const [index, previous] of previousLines.entries()) {
+    if (index === 0 && /^---[ \t]*$/u.test(previous)) {
+      frontMatter = true;
+    } else if (frontMatter && /^(?:---|\.\.\.)[ \t]*$/u.test(previous)) {
+      frontMatter = false;
+    } else if (!frontMatter) {
+      const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(previous);
+      if (delimiter && (!fence || (delimiter[1].startsWith(fence) && !delimiter[2].trim()))) {
+        fence = fence ? '' : delimiter[1];
+      }
+    }
+  }
+  if (frontMatter || fence) return;
+
+  const corrected = titleCase ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
+  const start = caret - word.length - 1;
+  editor.setSelectionRange(start, caret);
+  if (!document.execCommand('insertText', false, corrected + separator)) {
+    editor.setRangeText(corrected + separator, start, caret, 'end');
+  }
+}
+
+editor.addEventListener('input', (event) => {
+  if (event instanceof InputEvent) correctTyping(event);
   renderMarkdown();
   window.clearTimeout(saveTimer);
   status('pending', 'Editing…');

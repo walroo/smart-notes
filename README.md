@@ -9,6 +9,8 @@ Download `Margin.exe` from the [latest GitHub release](https://github.com/walroo
 ## Use Margin
 
 - Type `20 * 10` on its own line. Press **Enter** or **Tab**, or click the suggestion to insert `= 200`. If you type the equals sign yourself, Margin inserts just the answer.
+- Type `inf`, `pi`, or `sqrt` and press **Tab** for `∞`, `π`, or `√`. Use expressions such as `√(16) + cos(0)` or `2π`. Trig uses radians.
+- Type a linear equation such as `2x + 3 = 11` to insert its solution on the next line. Hold **Ctrl** and scroll over the editor to zoom the text.
 - Press **Ctrl+N** for a new draft or **Ctrl+S** to save immediately. The first line can be a Markdown heading, such as `# Budget`.
 - Headings, `**bold**`, `*italics*`, lists, quotes, links, and code get styling as you type. The Markdown characters stay editable.
 - Typing a space or starting a new line corrects common English typos in prose. Press **Ctrl+Z** to undo a correction.

@@ -87,7 +87,7 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
   margin: 0;
   border: 0;
   padding: clamp(25px, 5dvh, 48px) max(clamp(16px, 5cqw, 44px), calc((100cqw - 80ch) / 2));
-  font: 15px/1.8 var(--mono);
+  font: var(--editor-font-size, 15px)/1.8 var(--mono);
   font-variant-ligatures: none;
   white-space: pre-wrap;
   overflow-wrap: break-word;

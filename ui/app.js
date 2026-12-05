@@ -35,6 +35,23 @@ const typos = new Map([
   ['woudl', 'would'],
 ]);
 
+/** @type {ReadonlyMap<string, string>} */
+const mathSymbols = new Map([
+  ['inf', '∞'],
+  ['infty', '∞'],
+  ['pi', 'π'],
+  ['tau', 'τ'],
+  ['sqrt', '√'],
+  ['theta', 'θ'],
+  ['delta', 'Δ'],
+  ['sum', '∑'],
+  ['integral', '∫'],
+  ['<=', '≤'],
+  ['>=', '≥'],
+  ['!=', '≠'],
+  ['~=', '≈'],
+]);
+
 /** @typedef {{folder: string, notes: string[]}} WorkspaceInfo */
 /** @typedef {{workspace: WorkspaceInfo, name: string, text: string}} OpenedFile */
 /** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, open_file: OpenedFile | null, read_note: string, save_note: string, rename_note: string, delete_note: void, calculate: string | null}} Commands */
@@ -46,6 +63,7 @@ const typos = new Map([
 
 const { core, window: desktop } = /** @type {Window & {__TAURI__: Tauri}} */ (/** @type {unknown} */ (window)).__TAURI__;
 const editor = /** @type {HTMLTextAreaElement} */ (document.querySelector('#editor'));
+const noteSurface = /** @type {HTMLElement} */ (editor.parentElement);
 const markdownLayer = /** @type {HTMLElement} */ (document.querySelector('#markdown-layer'));
 const newButton = /** @type {HTMLButtonElement} */ (document.querySelector('#new-note'));
 const folderButton = /** @type {HTMLButtonElement} */ (document.querySelector('#open-folder'));
@@ -85,6 +103,7 @@ let savedText = '';
 let busy = true;
 let closing = false;
 let saveTimer = 0;
+let editorFontSize = 15;
 /** @type {Promise<boolean> | null} */
 let saving = null;
 /** @type {Calculation | null} */
@@ -281,8 +300,13 @@ function calculationAtCursor() {
 
   const hasEquals = line.endsWith('=');
   const expression = hasEquals ? line.slice(0, -1).trim() : line.trim();
-  if (!expression || expression.length > 256 || !/^[\d.+*/%()^\s−×÷-]+$/u.test(expression)) return null;
-  if (!hasEquals && (!/[+*/%\^−×÷-]/u.test(expression.replace(/^[+−-]/u, '')) || /^\d{4}-\d{2}-\d{2}$/u.test(expression))) return null;
+  if (!expression || expression.length > 256 || !/^[\dA-Za-z.=+*/%()^\s−×÷πτ∞√-]+$/u.test(expression)) return null;
+  const words = [...expression.matchAll(/[A-Za-z]+/gu)].map(([word]) => word);
+  if (!words.every((word) => /^(?:pi|tau|inf|infty|e|x|sqrt|abs|sin|cos|tan|ln|log)$/u.test(word))) return null;
+  const equation = expression.includes('=');
+  if (equation !== words.includes('x')) return null;
+  if (!hasEquals && !equation && (!/[+*/%^−×÷√(πτ]/u.test(expression.replace(/^[+−-]/u, ''))
+    || /^\d{4}-\d{2}-\d{2}$/u.test(expression))) return null;
   return line;
 }
 
@@ -306,7 +330,7 @@ function updateCalculation() {
   const expression = hasEquals ? line.slice(0, -1).trim() : line.trim();
   void core.invoke('calculate', { expression }).then((answer) => {
     if (calculation !== candidate || answer === null || calculationAtCursor() !== candidate.line) return;
-    candidate.completion = hasEquals ? answer : `= ${answer}`;
+    candidate.completion = hasEquals || answer.startsWith('x = ') ? answer : `= ${answer}`;
     result.textContent = candidate.completion;
     suggestion.setAttribute('aria-label', `Insert ${candidate.completion}`);
     positionSuggestion();
@@ -341,7 +365,9 @@ function acceptCalculation() {
   if (!completion || suggestion.hidden || calculationAtCursor() !== calculation?.line) return;
 
   const caret = editor.selectionStart;
-  const insertion = /\s/u.test(editor.value[caret - 1]) ? completion : ` ${completion}`;
+  const insertion = completion.startsWith('x = ')
+    ? '\n' + completion
+    : /\s/u.test(editor.value[caret - 1]) ? completion : ' ' + completion;
   if (!document.execCommand('insertText', false, insertion)) {
     editor.setRangeText(insertion, caret, caret, 'end');
     editor.dispatchEvent(new Event('input'));
@@ -410,6 +436,14 @@ editor.addEventListener('scroll', () => {
   markdownLayer.scrollTop = editor.scrollTop;
   updateCalculation();
 });
+editor.addEventListener('wheel', (event) => {
+  if (!event.ctrlKey || event.deltaY === 0) return;
+  event.preventDefault();
+  editorFontSize = Math.min(34, Math.max(10, editorFontSize - Math.sign(event.deltaY)));
+  noteSurface.style.setProperty('--editor-font-size', editorFontSize + 'px');
+  markdownLayer.scrollTop = editor.scrollTop;
+  updateCalculation();
+}, { passive: false });
 new ResizeObserver(() => {
   markdownLayer.style.width = `${editor.clientWidth}px`;
   markdownLayer.scrollTop = editor.scrollTop;
@@ -417,6 +451,22 @@ new ResizeObserver(() => {
 }).observe(editor);
 editor.addEventListener('keydown', (event) => {
   if ((event.key !== 'Tab' && event.key !== 'Enter') || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+
+  if (event.key === 'Tab' && !editor.readOnly && editor.selectionStart === editor.selectionEnd) {
+    const caret = editor.selectionStart;
+    const before = editor.value.slice(0, caret);
+    const token = /(?:(?<![\p{L}_])[A-Za-z]+|[<>!~]=)$/u.exec(before)?.[0];
+    const symbol = token && mathSymbols.get(token);
+    if (symbol && token && !/[\p{L}\p{N}_]/u.test(editor.value[caret] ?? '')) {
+      event.preventDefault();
+      editor.setSelectionRange(caret - token.length, caret);
+      if (!document.execCommand('insertText', false, symbol)) {
+        editor.setRangeText(symbol, caret - token.length, caret, 'end');
+        editor.dispatchEvent(new Event('input'));
+      }
+      return;
+    }
+  }
 
   updateCalculation();
   if (!calculation?.completion || suggestion.hidden) return;

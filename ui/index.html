@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#11111a">
+  <meta name="theme-color" content="#08090b">
   <title>Margin</title>
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" type="module"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="notebook" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 3.5v17M12 8h4m-4 4h4"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15"/></symbol>
     <symbol id="file" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6m-6 4h6"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="folder" viewBox="0 0 24 24"><path d="M3.5 18.5v-13h6l2 2h9v11z"/></symbol>
@@ -23,10 +23,10 @@
     <symbol id="rename" viewBox="0 0 24 24"><path d="m4 16 12-12 4 4L8 20H4zM13 7l4 4"/></symbol>
   </svg>
 
-  <aside class="sidebar" aria-label="Notes">
+  <aside id="files-sidebar" class="sidebar" aria-label="Files">
     <header class="sidebar-header">
-      <span class="brand"><span class="brand-icon"><svg aria-hidden="true"><use href="#notebook"/></svg></span>Files</span>
-      <button id="new-note" class="primary" type="button" title="New note (Ctrl+N)" disabled><svg aria-hidden="true"><use href="#plus"/></svg>New</button>
+      <h2>Files</h2>
+      <button id="new-note" class="primary" type="button" title="New note (Ctrl+N)" disabled><svg aria-hidden="true"><use href="#plus"/></svg>New note</button>
     </header>
     <div class="sidebar-list">
       <ul id="notes-list" aria-label="Markdown files"></ul>
@@ -34,15 +34,23 @@
     </div>
 
     <div class="workspace">
-      <button id="open-folder" class="workspace-button" type="button" aria-label="Open folder" disabled><svg aria-hidden="true"><use href="#folder"/></svg><span id="workspace-label">Open folder</span><svg class="folder-picker-arrow" aria-hidden="true"><use href="#chevron"/></svg></button>
+      <button id="open-folder" class="workspace-button" type="button" aria-label="Open folder" disabled>
+        <svg aria-hidden="true"><use href="#folder"/></svg>
+        <span class="workspace-text"><span>Open folder</span><span id="workspace-label"></span></span>
+        <svg class="folder-picker-arrow" aria-hidden="true"><use href="#chevron"/></svg>
+      </button>
     </div>
   </aside>
 
   <main>
     <header class="toolbar">
-      <span class="file-label"><svg aria-hidden="true"><use href="#file"/></svg><span id="file-name">New note</span></span>
+      <div class="toolbar-note">
+        <button id="toggle-files" class="icon-button" type="button" title="Hide files" aria-label="Hide files" aria-controls="files-sidebar" aria-expanded="true"><svg aria-hidden="true"><use href="#panel"/></svg></button>
+        <h1 id="file-name" class="file-label">New note</h1>
+      </div>
       <div class="toolbar-actions">
         <span id="save-status" class="save-status" data-state="pending" role="status"><svg aria-hidden="true"><use href="#check"/></svg><span id="save-label">Opening notes</span></span>
+        <button id="open-file" class="primary" type="button" title="Open Markdown file (Ctrl+O)" disabled><svg aria-hidden="true"><use href="#file"/></svg>Open file</button>
         <button id="note-options" class="icon-button" type="button" title="Note actions" aria-label="Note actions" aria-haspopup="true" disabled><svg aria-hidden="true"><use href="#more"/></svg></button>
       </div>
     </header>

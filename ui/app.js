@@ -3,7 +3,8 @@
 import { highlightMarkdown } from './markdown.js';
 
 /** @typedef {{folder: string, notes: string[]}} WorkspaceInfo */
-/** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, read_note: string, save_note: string, rename_note: string, delete_note: void, calculate: string | null}} Commands */
+/** @typedef {{workspace: WorkspaceInfo, name: string, text: string}} OpenedFile */
+/** @typedef {{list_notes: WorkspaceInfo, open_folder: WorkspaceInfo | null, open_file: OpenedFile | null, read_note: string, save_note: string, rename_note: string, delete_note: void, calculate: string | null}} Commands */
 /** @typedef {{preventDefault(): void}} CloseEvent */
 /** @typedef {{onCloseRequested(handler: (event: CloseEvent) => Promise<void>): Promise<() => void>, destroy(): Promise<void>}} DesktopWindow */
 /** @typedef {{core: {invoke: <K extends keyof Commands>(command: K, arguments_?: Record<string, unknown>) => Promise<Commands[K]>}, window: {getCurrentWindow(): DesktopWindow}}} Tauri */
@@ -15,6 +16,9 @@ const editor = /** @type {HTMLTextAreaElement} */ (document.querySelector('#edit
 const markdownLayer = /** @type {HTMLElement} */ (document.querySelector('#markdown-layer'));
 const newButton = /** @type {HTMLButtonElement} */ (document.querySelector('#new-note'));
 const folderButton = /** @type {HTMLButtonElement} */ (document.querySelector('#open-folder'));
+const fileButton = /** @type {HTMLButtonElement} */ (document.querySelector('#open-file'));
+const filesButton = /** @type {HTMLButtonElement} */ (document.querySelector('#toggle-files'));
+const filesSidebar = /** @type {HTMLElement} */ (document.querySelector('#files-sidebar'));
 const optionsButton = /** @type {HTMLButtonElement} */ (document.querySelector('#note-options'));
 const sidebar = /** @type {HTMLUListElement} */ (document.querySelector('#notes-list'));
 const item = /** @type {HTMLTemplateElement} */ (document.querySelector('#note-item'));
@@ -40,6 +44,7 @@ const atCaret = /** @type {HTMLElement} */ (document.querySelector('#at-caret'))
 
 /** @type {string[]} */
 let notes = [];
+let workspaceFolder = '';
 /** @type {string | null} */
 let name = null;
 let diskText = '';
@@ -75,6 +80,7 @@ function setBusy(value) {
   busy = value;
   newButton.disabled = value;
   folderButton.disabled = value;
+  fileButton.disabled = value;
   optionsButton.disabled = value || name === null;
   editor.readOnly = value;
   if (value) updateCalculation();
@@ -138,10 +144,16 @@ function renderNotes() {
 
 /** @param {WorkspaceInfo} workspace */
 function applyWorkspace(workspace) {
+  if (workspace.folder !== workspaceFolder) collapsedFolders.clear();
+  workspaceFolder = workspace.folder;
   notes = workspace.notes;
-  collapsedFolders.clear();
-  folderLabel.textContent = workspace.folder.split(/[/\\]/u).filter(Boolean).at(-1) ?? workspace.folder;
-  folderButton.title = `Open folder · ${workspace.folder}`;
+  folderLabel.textContent = workspaceFolder.split(/[/\\]/u).filter(Boolean).at(-1) ?? workspaceFolder;
+  folderButton.title = `Open folder · ${workspaceFolder}`;
+}
+
+function updateFileLabel() {
+  fileLabel.textContent = name?.split('/').at(-1) ?? 'New note';
+  fileLabel.title = name ?? '';
 }
 
 /** @param {string | null} noteName @param {string} content */
@@ -153,7 +165,7 @@ function showNote(noteName, content) {
   editor.setSelectionRange(0, 0);
   editor.scrollTop = 0;
   renderMarkdown();
-  fileLabel.textContent = name ?? 'New note';
+  updateFileLabel();
   status(name ? 'saved' : 'pending', name ? 'Saved' : 'New draft');
   showMessage(null);
   renderNotes();
@@ -187,7 +199,7 @@ function saveNote() {
         if (originalName === null) {
           notes.push(name);
           notes.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-          fileLabel.textContent = name;
+          updateFileLabel();
           optionsButton.disabled = busy;
           renderNotes();
         }
@@ -317,11 +329,11 @@ editor.addEventListener('scroll', () => {
   markdownLayer.scrollTop = editor.scrollTop;
   updateCalculation();
 });
-window.addEventListener('resize', () => {
+new ResizeObserver(() => {
   markdownLayer.style.width = `${editor.clientWidth}px`;
   markdownLayer.scrollTop = editor.scrollTop;
   updateCalculation();
-});
+}).observe(editor);
 editor.addEventListener('keydown', (event) => {
   if ((event.key !== 'Tab' && event.key !== 'Enter') || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
 
@@ -334,15 +346,31 @@ suggestion.addEventListener('pointerdown', (event) => event.preventDefault());
 suggestion.addEventListener('click', acceptCalculation);
 
 newButton.addEventListener('click', () => void selectNote(null));
-folderButton.addEventListener('click', async () => {
+filesButton.addEventListener('click', () => {
+  filesSidebar.hidden = !filesSidebar.hidden;
+  const label = filesSidebar.hidden ? 'Show files' : 'Hide files';
+  filesButton.title = label;
+  filesButton.setAttribute('aria-label', label);
+  filesButton.setAttribute('aria-expanded', String(!filesSidebar.hidden));
+});
+/** @param {'open_folder' | 'open_file'} command */
+async function openFromDisk(command) {
   if (busy) return;
   setBusy(true);
   try {
-    if (await saveNote()) {
+    if (!await saveNote()) return;
+
+    if (command === 'open_folder') {
       const workspace = await core.invoke('open_folder');
       if (workspace) {
         applyWorkspace(workspace);
         showNote(null, '');
+      }
+    } else {
+      const file = await core.invoke('open_file');
+      if (file) {
+        applyWorkspace(file.workspace);
+        showNote(file.name, file.text);
       }
     }
   } catch (error) {
@@ -351,7 +379,10 @@ folderButton.addEventListener('click', async () => {
     setBusy(false);
     editor.focus();
   }
-});
+}
+
+folderButton.addEventListener('click', () => void openFromDisk('open_folder'));
+fileButton.addEventListener('click', () => void openFromDisk('open_file'));
 
 /** @param {string} filename @param {number} x @param {number} y */
 function openActions(filename, x, y) {
@@ -403,7 +434,7 @@ noteDialog.addEventListener('close', async () => {
         notes.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
         if (target === name) {
           name = renamed;
-          fileLabel.textContent = renamed;
+          updateFileLabel();
         }
       } else {
         await core.invoke('delete_note', { name: target, previous });
@@ -428,6 +459,9 @@ document.addEventListener('keydown', (event) => {
   } else if (event.key.toLowerCase() === 's') {
     event.preventDefault();
     void saveNote();
+  } else if (event.key.toLowerCase() === 'o') {
+    event.preventDefault();
+    void openFromDisk('open_file');
   }
 });
 

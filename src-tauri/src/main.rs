@@ -24,6 +24,13 @@ struct WorkspaceInfo {
     notes: Vec<String>,
 }
 
+#[derive(Serialize)]
+struct OpenedFile {
+    workspace: WorkspaceInfo,
+    name: String,
+    text: String,
+}
+
 impl Workspace {
     fn info(&self) -> Result<WorkspaceInfo, String> {
         let mut notes: Vec<String> = Vec::new();
@@ -34,6 +41,29 @@ impl Workspace {
             folder: self.folder.to_string_lossy().into_owned(),
             notes,
         })
+    }
+
+    fn switch_folder(&mut self, folder: PathBuf) -> Result<WorkspaceInfo, String> {
+        let next: Workspace = Workspace { folder, settings_file: self.settings_file.clone() };
+        let info: WorkspaceInfo = next.info()?;
+        fs::write(&next.settings_file, next.folder.to_string_lossy().as_bytes()).map_err(|error: io::Error| error.to_string())?;
+        *self = next;
+        Ok(info)
+    }
+
+    fn open_markdown(&mut self, path: &Path) -> Result<OpenedFile, String> {
+        let name: &str = path.file_name().and_then(|name| name.to_str())
+            .filter(|name: &&str| is_markdown(name))
+            .ok_or_else(|| String::from("Choose a .md or .markdown file with a valid note name."))?;
+        let metadata: fs::Metadata = fs::symlink_metadata(path).map_err(|error: io::Error| error.to_string())?;
+        if !metadata.is_file() {
+            return Err(String::from("Choose a regular Markdown file."));
+        }
+
+        let text: String = fs::read_to_string(path).map_err(|error: io::Error| error.to_string())?;
+        let folder: &Path = path.parent().ok_or_else(|| String::from("The note has no containing folder."))?;
+        let workspace: WorkspaceInfo = self.switch_folder(folder.to_path_buf())?;
+        Ok(OpenedFile { workspace, name: name.to_owned(), text })
     }
 
     fn note_path(&self, name: &str) -> Result<PathBuf, String> {
@@ -147,12 +177,21 @@ async fn open_folder(app: AppHandle, workspace: State<'_, Mutex<Workspace>>) -> 
         return Ok(None);
     };
     let folder: PathBuf = chosen.into_path().map_err(|error| error.to_string())?;
-    let mut stored: MutexGuard<'_, Workspace> = lock_workspace(&workspace)?;
-    let next: Workspace = Workspace { folder, settings_file: stored.settings_file.clone() };
-    let info: WorkspaceInfo = next.info()?;
-    fs::write(&next.settings_file, next.folder.to_string_lossy().as_bytes()).map_err(|error: io::Error| error.to_string())?;
-    *stored = next;
-    Ok(Some(info))
+    lock_workspace(&workspace)?.switch_folder(folder).map(Some)
+}
+
+#[tauri::command]
+async fn open_file(app: AppHandle, workspace: State<'_, Mutex<Workspace>>) -> Result<Option<OpenedFile>, String> {
+    let current: PathBuf = lock_workspace(&workspace)?.folder.clone();
+    let Some(chosen) = app.dialog().file()
+        .set_directory(current)
+        .add_filter("Markdown", &["md", "markdown"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path: PathBuf = chosen.into_path().map_err(|error| error.to_string())?;
+    lock_workspace(&workspace)?.open_markdown(&path).map(Some)
 }
 
 #[tauri::command]
@@ -240,14 +279,14 @@ fn main() {
             app.manage(Mutex::new(Workspace { folder, settings_file }));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![list_notes, open_folder, read_note, save_note, rename_note, delete_note, calculate])
+        .invoke_handler(tauri::generate_handler![list_notes, open_folder, open_file, read_note, save_note, rename_note, delete_note, calculate])
         .run(tauri::generate_context!())
         .expect("Margin could not start");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Workspace, check_revision, create_note, filename, trash_note};
+    use super::{OpenedFile, Workspace, check_revision, create_note, filename, trash_note};
     use std::{fs, path::PathBuf};
 
     #[test]
@@ -283,12 +322,35 @@ mod tests {
         let nested: PathBuf = root.path().join("Projects");
         fs::create_dir(&nested).unwrap();
         fs::write(nested.join("Plan.md"), "# Plan").unwrap();
-        let workspace = Workspace { folder: root.path().to_path_buf(), settings_file: root.path().join("folder.txt") };
+        let workspace: Workspace = Workspace { folder: root.path().to_path_buf(), settings_file: root.path().join("folder.txt") };
         assert_eq!(workspace.info().unwrap().notes, vec!["Projects/Plan.md"]);
         let note: PathBuf = workspace.note_path("Projects/Plan.md").unwrap();
         trash_note(root.path(), &note).unwrap();
         assert!(workspace.info().unwrap().notes.is_empty());
         let entry: fs::DirEntry = fs::read_dir(root.path().join(".margin-trash")).unwrap().next().unwrap().unwrap();
         assert_eq!(fs::read_to_string(entry.path().join("Plan.md")).unwrap(), "# Plan");
+    }
+
+    #[test]
+    fn opens_markdown_in_its_containing_folder_and_remembers_the_folder() {
+        let original: tempfile::TempDir = tempfile::tempdir().unwrap();
+        let selected: tempfile::TempDir = tempfile::tempdir().unwrap();
+        let mut workspace: Workspace = Workspace {
+            folder: original.path().to_path_buf(),
+            settings_file: original.path().join("folder.txt"),
+        };
+        let file: PathBuf = selected.path().join("Plan.markdown");
+        fs::write(&file, "\u{FEFF}# Plan\r\n").unwrap();
+        fs::write(selected.path().join("Notes.md"), "# Notes").unwrap();
+
+        assert!(workspace.open_markdown(&selected.path().join("Missing.md")).is_err());
+        assert_eq!(workspace.folder.as_path(), original.path());
+
+        let opened: OpenedFile = workspace.open_markdown(&file).unwrap();
+        assert_eq!(opened.name, "Plan.markdown");
+        assert_eq!(opened.text, "\u{FEFF}# Plan\r\n");
+        assert_eq!(opened.workspace.notes, vec!["Notes.md", "Plan.markdown"]);
+        assert_eq!(workspace.note_path(&opened.name).unwrap(), file);
+        assert_eq!(fs::read_to_string(&workspace.settings_file).unwrap(), selected.path().to_string_lossy().into_owned());
     }
 }
